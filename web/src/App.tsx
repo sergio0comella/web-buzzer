@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { socket, getApiBase } from "./socket";
-import type { RoomState } from "./types";
+import type { RoomListItem, RoomState } from "./types";
 
 type View = "HOME" | "ROOM";
 
@@ -19,6 +19,10 @@ export default function App() {
   const [hostToken, setHostToken] = useState(loadLocal("buzz:hostToken", ""));
   const [state, setState] = useState<RoomState | null>(null);
   const [error, setError] = useState<string>("");
+
+  // rooms list (home)
+  const [roomsList, setRoomsList] = useState<RoomListItem[]>([]);
+  const [roomsQuery, setRoomsQuery] = useState<string>("");
 
   // time sync
   const [serverOffsetMs, setServerOffsetMs] = useState<number>(0);
@@ -95,7 +99,6 @@ export default function App() {
       setTimeout(() => card?.classList.remove("buzzed"), 400);
     };
 
-
     const onResetDone = (payload: any) => {
       syncOffset(payload.serverNow);
       setCountdownMs(0);
@@ -103,12 +106,17 @@ export default function App() {
 
     const onErr = (payload: any) => setError(payload?.message || "Error");
 
+    const onRoomsUpdate = (payload: any) => {
+      if (Array.isArray(payload)) setRoomsList(payload);
+    };
+
     socket.on("room:created", onRoomCreated);
     socket.on("room:joined", onRoomJoined);
     socket.on("room:state", onRoomState);
     socket.on("buzz:locked", onBuzzLocked);
     socket.on("room:resetDone", onResetDone);
     socket.on("room:error", onErr);
+    socket.on("rooms:update", onRoomsUpdate);
 
     return () => {
       socket.off("room:created", onRoomCreated);
@@ -117,13 +125,21 @@ export default function App() {
       socket.off("buzz:locked", onBuzzLocked);
       socket.off("room:resetDone", onResetDone);
       socket.off("room:error", onErr);
+      socket.off("rooms:update", onRoomsUpdate);
     };
   }, [serverOffsetMs]);
 
   useEffect(() => {
-    if (!socket.connected) {
-      socket.connect();
-    }
+    if (!socket.connected) socket.connect();
+
+    // initial rooms fetch (works in dev and prod)
+    fetch(`${getApiBase()}/api/rooms`)
+      .then((r) => r.json())
+      .then((data) => {
+        if (Array.isArray(data)) setRoomsList(data);
+      })
+      .catch(() => {});
+
     return () => {
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
     };
@@ -148,17 +164,26 @@ export default function App() {
     socket.emit("room:join", { roomCode: code, name: n, userId: userId || undefined });
   }
 
+  function joinFromList(code: string) {
+    setError("");
+    const n = name.trim();
+    const c = code.trim().toUpperCase();
+    if (!n) return setError("Inserisci un nome per entrare.");
+    saveLocal("buzz:name", n);
+    saveLocal("buzz:roomCode", c);
+    setRoomCode(c);
+    socket.emit("room:join", { roomCode: c, name: n, userId: userId || undefined });
+  }
+
   function pressBuzz() {
     socket.emit("buzz:press");
   }
 
   function resetRoom() {
-    // try with token if we have it; server also accepts host socket
     socket.emit("room:reset", { roomCode, hostToken: hostToken || undefined });
   }
 
   function leaveLocal() {
-    // this is a local UI leave; socket rooms are left only by disconnect.
     setView("HOME");
     setState(null);
     setCountdownMs(0);
@@ -197,6 +222,58 @@ export default function App() {
 
           {error && <p style={{ color: "var(--danger)", fontWeight: 700 }}>{error}</p>}
 
+          <div style={{ marginTop: 16 }}>
+            <div className="row" style={{ alignItems: "center" }}>
+              <div className="col">
+                <h2 style={{ margin: 0 }}>Stanze attive</h2>
+              </div>
+              <div className="col">
+                <input
+                  value={roomsQuery}
+                  onChange={(e) => setRoomsQuery(e.target.value)}
+                  placeholder="Cerca stanza..."
+                />
+              </div>
+            </div>
+
+            <div className="list" style={{ marginTop: 10 }}>
+              {roomsList
+                .filter((r) => {
+                  const q = roomsQuery.trim().toUpperCase();
+                  if (!q) return true;
+                  return r.roomCode.includes(q);
+                })
+                .map((r) => (
+                  <div key={r.roomCode} className="member" style={{ alignItems: "center" }}>
+                    <div>
+                      <b className="mono">{r.roomCode}</b>
+                      <div className="small">
+                        {r.membersCount} player • {r.status}
+                      </div>
+                    </div>
+
+                    <button
+                      className="secondary"
+                      onClick={() => joinFromList(r.roomCode)}
+                      title="Entra nella stanza"
+                      style={{ whiteSpace: "nowrap" }}
+                    >
+                      Entra
+                    </button>
+                  </div>
+                ))}
+
+              {roomsList.length === 0 && (
+                <div className="member">
+                  <div>
+                    <b>Nessuna stanza attiva</b>
+                    <div className="small">Crea una stanza o chiedi un codice.</div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
           <p className="small" style={{ marginTop: 10 }}>
             Suggerimento: il “primo” è determinato dal server, non dallo smartphone.
           </p>
@@ -206,35 +283,26 @@ export default function App() {
       {isInRoom && state && (
         <div className="card">
           <div className="kv">
-  <div>
-    <span className="badge">Stanza: <span className="mono">{state.roomCode}</span></span>{" "}
-    <span className="badge">Stato: {state.status}</span>
-  </div>
+            <div>
+              <span className="badge">Stanza: <span className="mono">{state.roomCode}</span></span>{" "}
+              <span className="badge">Stato: {state.status}</span>
+            </div>
 
-  <div style={{ display: "flex", gap: 8 }}>
-    {amIHost && (
-      <button
-        className="secondary small-reset"
-        onClick={resetRoom}
-        title="Reset stanza"
-      >
-        Reset
-      </button>
-    )}
-    <button className="secondary" onClick={leaveLocal}>
-      Esci
-    </button>
-  </div>
-</div>
- 
+            <div style={{ display: "flex", gap: 8 }}>
+              {amIHost && (
+                <button className="secondary small-reset" onClick={resetRoom} title="Reset stanza">
+                  Reset
+                </button>
+              )}
+              <button className="secondary" onClick={leaveLocal}>Esci</button>
+            </div>
+          </div>
 
           <div style={{ marginTop: 12 }}>
-            {state.status === "IDLE" && (
-              <p><b>Pronto.</b> Premi BUZZ per prenotarti.</p>
-            )}
+            {state.status === "IDLE" && <p><b>Pronto.</b> Premi BUZZ per prenotarti.</p>}
             {state.status === "LOCKED" && (
               <p>
-                <b>Ha buzzato: {winnerName}</b>{" "}
+                <b>Ha buzzato: {state.winner?.name}</b>{" "}
                 {state.deadlineAt ? <span>(tempo: {countdownSec}s)</span> : null}
               </p>
             )}
@@ -250,7 +318,6 @@ export default function App() {
               BUZZ
             </button>
           </div>
-
 
           <div style={{ marginTop: 14 }}>
             <h2>Partecipanti</h2>

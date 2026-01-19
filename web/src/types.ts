@@ -14,3 +14,11 @@ export type RoomState = {
   members: Member[];
   serverNow: number;
 };
+
+export type RoomListItem = {
+  roomCode: string;
+  status: RoomStatus;
+  membersCount: number;
+  lastActivityAt: number;
+  createdAt: number;
+};
