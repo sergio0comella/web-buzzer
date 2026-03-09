@@ -194,7 +194,6 @@ export default function App() {
   return (
     <div className="container">
       <h1>Buzz Room</h1>
-      <p className="small">API: <span className="mono">{getApiBase()}</span></p>
 
       {view === "HOME" && (
         <div className="card">

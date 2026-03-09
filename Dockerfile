@@ -1,29 +1,26 @@
-# =========================
-# 1) Build frontend
-# =========================
+# build frontend
 FROM node:20-alpine AS web-builder
 WORKDIR /web
-COPY web/package.json web/package-lock.json* ./
-RUN npm install
+COPY web/package*.json ./
+RUN npm ci
 COPY web .
 RUN npm run build
 
-# =========================
-# 2) Build backend
-# =========================
+
+# build backend
 FROM node:20-alpine
 WORKDIR /app
 
-COPY server/package.json server/package-lock.json* ./
-RUN npm install
+COPY server/package*.json ./
+RUN npm ci
 
 COPY server .
 
-# Copia frontend buildato nel backend (sarà servito da Express)
-COPY --from=web-builder /web/dist ./dist/public
-
-# Build backend (copia src -> dist, ecc.)
+# build backend
 RUN npm run build
 
+# copia frontend buildato DOPO il build backend
+COPY --from=web-builder /web/dist ./dist/public
+
 EXPOSE 3001
-CMD ["npm", "start"]
+CMD ["npm","start"]
